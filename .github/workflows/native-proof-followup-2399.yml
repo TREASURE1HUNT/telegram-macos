@@ -1,0 +1,84 @@
+name: Fork-only native follow-up for 2399
+on:
+  push:
+    branches:
+      - verify/native-macos-2399-followup
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-proof-followup-2399
+  cancel-in-progress: true
+
+env:
+  REVIEW_HEAD: a57413bc737b0d92a7c2795c6d5a199a5cd3f601
+  UPSTREAM_BASE: f26a0f2dfafdc5648596f5e287cf3a2084d33abb
+  LOOM_PIN: 38a246add08f1fa8792afd3b32c47bccfdc90476
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_HTTP_LOW_SPEED_LIMIT: '1'
+  GIT_HTTP_LOW_SPEED_TIME: '30'
+
+jobs:
+  native-proof:
+    if: github.repository == 'TREASURE1HUNT/telegram-macos' && github.event_name == 'push' && github.ref == 'refs/heads/verify/native-macos-2399-followup'
+    runs-on: macos-26
+    timeout-minutes: 18
+    steps:
+      - name: Check out the verification branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+
+      - name: Verify the exact review parent and runner
+        id: scope
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = "$REVIEW_HEAD"
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/native-proof-followup-2399.yml' ':!.github/native-proof-2399-followup/**'
+          git log -2 --format='%H %s'
+          sw_vers
+          uname -m
+          xcodebuild -version
+          swift --version
+
+      - name: Reproduce the known DesktopTrash assertion on the exact upstream base
+        id: baseline
+        if: "${{ !cancelled() && steps.scope.outcome == 'success' }}"
+        timeout-minutes: 5
+        shell: bash
+        run: bash .github/native-proof-2399-followup/run.sh baseline
+
+      - name: Run affected PlatformServices adapter suites at the corrected head
+        id: focused
+        if: "${{ !cancelled() && steps.scope.outcome == 'success' }}"
+        timeout-minutes: 5
+        shell: bash
+        run: bash .github/native-proof-2399-followup/run.sh focused
+
+      - name: Test full PlatformMac with a temporary macOS 14 minimum
+        id: modern
+        if: "${{ !cancelled() && steps.scope.outcome == 'success' }}"
+        timeout-minutes: 9
+        shell: bash
+        run: bash .github/native-proof-2399-followup/run.sh modern
+
+      - name: State the scope of the evidence
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '### Native follow-up for #2399'
+            echo
+            echo '- Exact corrected review parent: `${{ steps.scope.outcome }}`'
+            echo '- Exact upstream baseline NFC/NFD failure reproduced: `${{ steps.baseline.outcome }}`'
+            echo '- Corrected targeted adapter suites and Linux-only fixture guard: `${{ steps.focused.outcome }}`'
+            echo '- Full PlatformMac with temporary macOS 14 manifest minimum: `${{ steps.modern.outcome }}`'
+            echo
+            echo 'The baseline step succeeds only if its single test reproduces the known escaped NFC/NFD assertion; a compiler failure is not accepted.'
+            echo 'The corrected test step uses the native macOS host for affected PlatformServices adapter suites, not a Linux desktop, Windows desktop, or full application build. The long-grapheme fixture is Linux-only because APFS rejects its filename before DesktopTrash can act.'
+            echo 'The original PlatformMac build at its shipped macOS 10.13 minimum failed in unrelated MacSystemServices availability checks (run 51271634924). The modern-host test modifies only a temporary PlatformMac manifest and checks the original production source hashes before and after the build.'
+            echo 'The modern test exercises the real MacPlatform service with synthetic ImageIO fixtures. It does not initialize the app-installed Mozjpeg compressor, the image XPC service, or full feature packages.'
+          } >> "$GITHUB_STEP_SUMMARY"
