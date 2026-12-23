@@ -1,4 +1,5 @@
-import AVFoundation
+import Foundation
+import PlatformServices
 
 public struct EditedVideoData: Equatable {
     public let originalUrl: URL
@@ -48,14 +49,6 @@ public struct EditedVideoData: Equatable {
     }
 }
 
-func editedVideoFrameData(_ image: CGImage) -> Data? {
-    let data = NSMutableData()
-    guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, "public.jpeg" as CFString, 1, nil) else {
-        return nil
-    }
-    CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.6] as CFDictionary)
-    guard CGImageDestinationFinalize(destination) else {
-        return nil
-    }
-    return data as Data
+func editedVideoFrameData(_ image: AnyObject, encode: (AnyObject, Float) -> Data? = Platform.current.jpegData) -> Data? {
+    encode(image, 0.6)
 }

@@ -8,6 +8,20 @@ import XCTest
 final class VideoEditorConfigurationTests: XCTestCase {
     private let url = URL(fileURLWithPath: "/unused-video-fixture.mp4")
 
+    func testVideoPreviewJPEGUsesPlatformEncoding() {
+        let image = NSObject()
+        let jpeg = Data([0xff, 0xd8, 0xff, 0xd9])
+        var calls = 0
+        XCTAssertEqual(editedVideoFrameData(image) { source, quality in
+            calls += 1
+            XCTAssertTrue(source === image)
+            XCTAssertEqual(quality, 0.6)
+            return jpeg
+        }, jpeg)
+        XCTAssertEqual(calls, 1)
+        XCTAssertNil(editedVideoFrameData(image) { _, _ in nil })
+    }
+
     func testCropAndToolsDeliverNativeResults() throws {
         let still = try XCTUnwrap(CGContext(data: nil, width: 40, height: 24, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
         let crop = CGRect(x: 0.1, y: 0.2, width: 0.6, height: 0.5)
