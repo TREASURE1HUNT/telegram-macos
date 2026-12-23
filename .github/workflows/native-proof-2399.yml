@@ -1,0 +1,96 @@
+name: Fork-only native proof for 2399
+on:
+  push:
+    branches:
+      - verify/native-macos-2399
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-proof-2399
+  cancel-in-progress: true
+
+jobs:
+  native-proof:
+    if: github.repository == 'TREASURE1HUNT/telegram-macos' && github.event_name == 'push' && github.ref == 'refs/heads/verify/native-macos-2399'
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - name: Check out the verification branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+
+      - name: Verify the exact review base and describe the native runner
+        id: base
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = 4ffc51ff08b2a7b213a16036a26bd5f64e5752a5
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/native-proof-2399.yml' ':!.github/native-proof-2399/**'
+          git log -2 --format='%H %s'
+          sw_vers
+          uname -m
+          xcodebuild -version
+          swift --version
+
+      - name: Run PlatformServices tests on macOS
+        id: services
+        timeout-minutes: 7
+        shell: bash
+        run: swift test --package-path packages/PlatformServices --scratch-path "$RUNNER_TEMP/platform-services-2399" --jobs 3
+
+      - name: Fetch and verify the exact public Loom gitlink
+        id: loom
+        if: "${{ !cancelled() && steps.base.outcome == 'success' }}"
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_HTTP_LOW_SPEED_LIMIT: '1'
+          GIT_HTTP_LOW_SPEED_TIME: '30'
+        run: |
+          pin=38a246add08f1fa8792afd3b32c47bccfdc90476
+          test "$(git ls-tree HEAD packages/Loom | awk '{print $1, $2, $3}')" = "160000 commit $pin"
+          test ! -L packages/Loom
+          mkdir -p packages/Loom
+          git -C packages/Loom init -q
+          git -C packages/Loom -c protocol.file.allow=never fetch --depth=1 --no-tags https://github.com/TelegramMessenger/Loom.git "$pin"
+          git -C packages/Loom checkout --detach FETCH_HEAD
+          test "$(git -C packages/Loom rev-parse HEAD)" = "$pin"
+
+      - name: Try real PlatformMac integration with the detached helpers
+        id: full
+        if: "${{ !cancelled() && steps.base.outcome == 'success' && steps.loom.outcome == 'success' }}"
+        continue-on-error: true
+        timeout-minutes: 9
+        shell: bash
+        run: bash .github/native-proof-2399/run.sh full
+
+      - name: Run independent native source-level proof
+        id: source
+        if: "${{ !cancelled() && steps.base.outcome == 'success' }}"
+        timeout-minutes: 5
+        shell: bash
+        run: bash .github/native-proof-2399/run.sh source
+
+      - name: State the scope of the evidence
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '### Native proof for #2399'
+            echo
+            echo '- Exact review base: `${{ steps.base.outcome }}`'
+            echo '- Native PlatformServices tests: `${{ steps.services.outcome }}`'
+            echo '- Verified public Loom gitlink: `${{ steps.loom.outcome }}`'
+            echo '- Real PlatformMac helper harness: `${{ steps.full.outcome }}`'
+            echo '- Independent source-level harness: `${{ steps.source.outcome }}`'
+            echo
+            echo 'The harness compiles the unchanged GPS and edited-preview helpers, with editor model stubs only. GPS metadata is generated/read by native ImageIO; this does not exercise the app XPC service.'
+            echo 'The full harness uses the real Platform.current provider. The independent harness instead compiles the exact MacImage.swift with a bare MacPlatform type and directly calls its native JPEG encoder.'
+            echo 'Neither mode runs the app-installed Mozjpeg compressor or builds the full StoriesUI/ImageCanvasUI targets. Failed or skipped steps are not evidence of a native pass.'
+          } >> "$GITHUB_STEP_SUMMARY"
